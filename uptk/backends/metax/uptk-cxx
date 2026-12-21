@@ -1,0 +1,18 @@
+#!/bin/bash
+device=0
+for arg in "$@"; do case "$arg" in *.cu) device=1;; esac; done
+if [ "$device" = 0 ]; then
+ args=(); skip=0
+ for arg in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$arg" in -x) skip=1;; --offload-arch=*) ;; *) args+=("$arg");; esac
+ done
+ exec /usr/bin/g++ "${args[@]}"
+fi
+args=()
+for arg in "$@"; do
+ case "$arg" in -fexcess-precision=fast|-funroll-all-loops|-mavx2|-mfma|-mavx|-msse2|-msse3|-msse4.1|-msse4.2) ;;
+ *) args+=("$arg");;
+ esac
+done
+exec /opt/maca-3.5.3/mxgpu_llvm/bin/mxcc -include "$(dirname "$0")/uptk_metax_extras.h" "${args[@]}"

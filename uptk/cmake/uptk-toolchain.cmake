@@ -1,7 +1,7 @@
 # 自动生成：UPTK 工具链文件（所有平台通用）。生成工具 tools/gen_cmake.py，请勿手工修改。
 # 用法：cmake .. -DCMAKE_TOOLCHAIN_FILE=<本文件> -DUPTK_BACKEND=<平台>
 if(NOT UPTK_BACKEND)
-  message(FATAL_ERROR "请用 -DUPTK_BACKEND=<平台> 指定 UPTK 后端，可选：hygon")
+  message(FATAL_ERROR "请用 -DUPTK_BACKEND=<平台> 指定 UPTK 后端，可选：hygon、metax")
 endif()
 get_filename_component(_uptk_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 include("${_uptk_root}/backends/${UPTK_BACKEND}/uptk_${UPTK_BACKEND}.cmake")

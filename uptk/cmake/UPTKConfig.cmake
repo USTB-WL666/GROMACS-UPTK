@@ -1,7 +1,7 @@
 # 自动生成：UPTK CMake 模块（所有平台通用）。生成工具 tools/gen_cmake.py，请勿手工修改。
 # 平台信息只在 backends/<平台>/uptk_<平台>.cmake 中。
 if(NOT UPTK_BACKEND)
-  message(FATAL_ERROR "请用 -DUPTK_BACKEND=<平台> 指定 UPTK 后端，可选：hygon")
+  message(FATAL_ERROR "请用 -DUPTK_BACKEND=<平台> 指定 UPTK 后端，可选：hygon、metax")
 endif()
 get_filename_component(UPTK_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(_uptk_backend_file "${UPTK_ROOT}/backends/${UPTK_BACKEND}/uptk_${UPTK_BACKEND}.cmake")
@@ -42,7 +42,38 @@ endforeach()
 function(uptk_device_sources)
   foreach(_src ${ARGN})
     set_source_files_properties(${_src} PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "${UPTK_DEVICE_COMPILE_OPTIONS}")
+    set_property(SOURCE ${_src} APPEND PROPERTY COMPILE_DEFINITIONS ${UPTK_NVCC_CU_DEFINES}
+                 "__UPTK_ARCH_LIST__=${UPTK_NVCC_DEFAULT_ARCH}" "__UPTK_ARCH_DEVICE__=${UPTK_NVCC_DEFAULT_ARCH}")
   endforeach()
+endfunction()
+
+# nvcc 编译 .cu 时预定义的宏（工程源码中已改为 UPTK 名字，见 rewrite_source.py 规则 6）：加给目标中的 .cu 文件。
+# 架构取工程交给 nvcc 的架构参数（uptk_cuda_compile_options 记下的），其次 CMAKE_CUDA_ARCHITECTURES，都没有时用 nvcc 的默认架构；
+# 设备代码一遍的 __UPTK_ARCH__ 由后端头文件按 __UPTK_ARCH_DEVICE__（其中最低的）定义
+function(_uptk_nvcc_defines target srcs)
+  get_target_property(_archs ${target} UPTK_CUDA_ARCHS)
+  if(NOT _archs)
+    set(_archs "")
+    foreach(_a ${CMAKE_CUDA_ARCHITECTURES})
+      if(_a MATCHES "^([0-9]+)")
+        math(EXPR _v "${CMAKE_MATCH_1} * 10")
+        list(APPEND _archs ${_v})
+      endif()
+    endforeach()
+  endif()
+  if(NOT _archs)
+    set(_archs ${UPTK_NVCC_DEFAULT_ARCH})
+  endif()
+  list(REMOVE_DUPLICATES _archs)
+  list(SORT _archs COMPARE NATURAL)
+  list(GET _archs 0 _min)
+  string(REPLACE ";" "," _list "${_archs}")
+  get_target_property(_fm ${target} UPTK_CUDA_FLAG_MACROS)
+  if(NOT _fm)
+    set(_fm "")
+  endif()
+  set_property(SOURCE ${srcs} TARGET_DIRECTORY ${target} APPEND PROPERTY COMPILE_DEFINITIONS
+               ${UPTK_NVCC_CU_DEFINES} "__UPTK_ARCH_LIST__=${_list}" "__UPTK_ARCH_DEVICE__=${_min}" ${_fm})
 endfunction()
 
 # 工程中原本写给 nvcc 的编译参数：按本后端的参数对照表转换（对照表由智能体生成，见 backend_config.json）。
@@ -124,6 +155,21 @@ function(uptk_cuda_compile_options target scope)
   endforeach()
   uptk_translate_cuda_flags(_flags ${ARGN})
   target_compile_options(${target} ${scope} $<$<COMPILE_LANGUAGE:CXX>:${_flags}>)
+  # 记下工程声明的架构（-gencode arch=compute_89,…、-arch=sm_80）与参数打开的 nvcc 宏，由 uptk_finalize 加给 .cu 文件
+  foreach(_f ${ARGN})
+    if(_f MATCHES "arch=(compute|sm)_([0-9]+)")
+      math(EXPR _a "${CMAKE_MATCH_2} * 10")
+      set_property(TARGET ${target} APPEND PROPERTY UPTK_CUDA_ARCHS ${_a})
+    endif()
+    foreach(_entry ${UPTK_NVCC_FLAG_DEFINES})
+      string(REPLACE "|" ";" _parts "${_entry}")
+      list(GET _parts 0 _flag)
+      list(GET _parts 1 _macro)
+      if(_f STREQUAL _flag)
+        set_property(TARGET ${target} APPEND PROPERTY UPTK_CUDA_FLAG_MACROS ${_macro})
+      endif()
+    endforeach()
+  endforeach()
 endfunction()
 
 # 旧式 FindCUDA 的写法：cuda_add_executable / cuda_add_library（改写为 uptk_cuda_add_*）。
@@ -198,6 +244,7 @@ function(uptk_finalize)
     set_property(TARGET ${_t} APPEND PROPERTY COMPILE_DEFINITIONS "UPTK_BACKEND_${_uptk_backend_upper}")
     if(_has_cu)
       set_property(TARGET ${_t} APPEND PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:CXX>:${UPTK_DEVICE_COMPILE_OPTIONS}>")
+      _uptk_nvcc_defines(${_t} "${_cu_srcs}")
       # 工程未指定 C++ 标准时，nvcc 使用其默认标准（实测值见 UPTK_CUDA_DEFAULT_CXX_STANDARD）；平台编译器的默认值可能不同，
       # 因此对 .cu 文件显式使用 nvcc 的默认标准。参数写法由 CMake 按所用编译器给出，与平台无关
       get_target_property(_std ${_t} CXX_STANDARD)
